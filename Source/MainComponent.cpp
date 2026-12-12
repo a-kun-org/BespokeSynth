@@ -25,9 +25,17 @@ using namespace juce;
 #include "AndroidSupport.h"
 #include <EGL/egl.h>
 #endif
+#if BESPOKE_XR
+#include "XRSeams.h"
+#endif
 
 #ifdef JUCE_WINDOWS
 #include <windows.h>
+#endif
+
+#if BESPOKE_XR
+class MainContentComponent;
+static MainContentComponent* sXRMainComponent = nullptr;
 #endif
 
 //==============================================================================
@@ -69,10 +77,16 @@ public:
       ofLog() << "   build time      : " << Bespoke::BUILD_DATE << " at " << Bespoke::BUILD_TIME;
       ofLog() << "   command line    : " << JUCEApplication::getCommandLineParameters();
 
+#if BESPOKE_XR
+      //there's no window to draw in: the XR shell has its own GL context and thread (see XRSeams.h). the engine is
+      //initialised from the message thread instead, below
+      openGLContext.detach();
+#else
       openGLContext.setOpenGLVersionRequired(juce::OpenGLContext::openGL3_2);
       openGLContext.setContinuousRepainting(false);
 #if BESPOKE_LINUX //turning this on improves linux framerate, but seems to expose thread safety issues on windows/mac. see git PRs #349 and #396
       openGLContext.setComponentPaintingEnabled(false);
+#endif
 #endif
 
 #if !BESPOKE_WINDOWS && !BESPOKE_ANDROID && !BESPOKE_IOS //windows crash handler is set up in ModularSynth() constructor. on android and ios, the system's crash
@@ -120,10 +134,26 @@ public:
 #if BESPOKE_ANDROID
       AndroidSupport::StartAudioService(); //keeps the audio going while bespoke isn't in front
 #endif
+
+#if BESPOKE_XR
+      sXRMainComponent = this;
+      MessageManager::callAsync([safeThis = Component::SafePointer<MainContentComponent>(this)]
+                                {
+                                   if (safeThis != nullptr && !safeThis->mHasInitialized)
+                                   {
+                                      safeThis->mHasInitialized = true;
+                                      safeThis->InitialiseEngine();
+                                   }
+                                });
+#endif
    }
 
    ~MainContentComponent()
    {
+#if BESPOKE_XR
+      BespokeXR::ShellStop(); //joins the render thread, which frees the nanovg contexts
+      sXRMainComponent = nullptr;
+#endif
       shutdownOpenGL();
       shutdownAudio();
 #if BESPOKE_ANDROID
@@ -172,6 +202,7 @@ public:
       }
 #endif
 
+#if !BESPOKE_XR //the XR shell renders on its own
 #if DEBUG
       if (sRenderFrame % 2 == 0)
 #else
@@ -180,6 +211,7 @@ public:
       {
          openGLContext.triggerRepaint();
       }
+#endif
       ++sRenderFrame;
 
       if (sRenderFrame % 30 == 0)
@@ -339,6 +371,21 @@ public:
 
    void initialise() override
    {
+      InitialiseGraphics();
+
+      //the GL context can be destroyed and recreated while the app runs (android does this every time the app goes to
+      //the background and comes back). when that happens, only the GL resources need to be recreated
+      if (mHasInitialized)
+         return;
+      mHasInitialized = true;
+
+      InitialiseEngine();
+   }
+
+   //the GL resources. called with a GL context current: from initialise() when the GL window creates one, or from the
+   //XR shell's render thread in an XR build
+   void InitialiseGraphics()
+   {
 #ifdef JUCE_WINDOWS
       // glewInit();
 #endif
@@ -363,12 +410,12 @@ public:
 
       mSynth.LoadResources();
       Push2Control::CreateStaticFramebuffer();
+   }
 
-      //the GL context can be destroyed and recreated while the app runs (android does this every time the app goes to
-      //the background and comes back). when that happens, only the GL resources above need to be recreated
-      if (mHasInitialized)
-         return;
-      mHasInitialized = true;
+   //everything but the GL resources: sets up the engine and opens the audio device. the layout loads later, from
+   //ModularSynth::Poll()
+   void InitialiseEngine()
+   {
 
       /*for (auto deviceType : mGlobalManagers.mDeviceManager.getAvailableDeviceTypes())
       {
@@ -385,7 +432,11 @@ public:
 
       SetGlobalSampleRateAndBufferSize(UserPrefs.samplerate.Get(), UserPrefs.buffersize.Get());
 
+#if BESPOKE_XR
+      mSynth.Setup(&mGlobalManagers.mDeviceManager, &mGlobalManagers.mAudioFormatManager, this, nullptr);
+#else
       mSynth.Setup(&mGlobalManagers.mDeviceManager, &mGlobalManagers.mAudioFormatManager, this, &openGLContext);
+#endif
 
 #ifdef JUCE_WINDOWS
       CoInitializeEx(0, COINIT_MULTITHREADED);
@@ -495,6 +546,10 @@ public:
 
       UserPrefs.LastTargetFramerate = UserPrefs.target_framerate.Get();
       startTimerHz(UserPrefs.target_framerate.Get());
+
+#if BESPOKE_XR
+      BespokeXR::ShellStart();
+#endif
    }
 
    std::string GetInputDeviceName() const
@@ -1342,3 +1397,32 @@ void SetStartupSaveStateFile(const juce::String& bskFilePath, Component* compone
    else
       mainComponent->SetStartupSaveStateFile(bskFilePath);
 }
+
+#if BESPOKE_XR
+namespace BespokeXR
+{
+   bool InitGraphics()
+   {
+      if (sXRMainComponent == nullptr)
+         return false;
+      sXRMainComponent->InitialiseGraphics();
+      if (gNanoVG == nullptr)
+         return false;
+      TheSynth->XRMarkRenderThread();
+      TheSynth->XRSetGraphicsReady(true);
+      return true;
+   }
+
+   void ShutdownGraphics()
+   {
+      TheSynth->XRSetGraphicsReady(false);
+      if (sXRMainComponent != nullptr)
+         sXRMainComponent->shutdown();
+   }
+
+   bool IsLayoutReady()
+   {
+      return TheSynth != nullptr && TheSynth->IsLayoutReady();
+   }
+}
+#endif

@@ -96,6 +96,16 @@ public:
 
    void SetUIControlConnection(UIControlConnection* conn) { mUIControlConnection = conn; }
 
+#if BESPOKE_XR
+   //where the cable is drawn, in the owning module's container space (canvas space for top-level modules)
+   void GetXRCanvasEndpoints(ofVec2f& start, ofVec2f& end)
+   {
+      PatchCablePos pos = GetPatchCablePos();
+      start = pos.start;
+      end = pos.plug;
+   }
+#endif
+
    static PatchCable* sActivePatchCable;
 
 protected:

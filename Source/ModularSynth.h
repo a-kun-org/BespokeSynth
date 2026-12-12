@@ -17,6 +17,10 @@
 #include "LockFreeQueue.h"
 #include "SaveTarget.h"
 #include <thread>
+#if BESPOKE_XR
+#include <atomic>
+#include "XRSeams.h"
+#endif
 
 #ifdef BESPOKE_LINUX
 #include <climits>
@@ -138,6 +142,26 @@ public:
    void ClearConsoleInput();
 
    bool IsReady();
+#if BESPOKE_XR
+   //--- XR seams, see XRSeams.h. all of these are for the shell's render thread, with its GL context current ---
+   static constexpr float kXRPanelMargin = 4; //canvas px around a module's rect that its panel includes (outline, glow, ports)
+   //the GL contexts are ready: the layout may load now (it needs the fonts to size modules)
+   void XRSetGraphicsReady(bool ready) { mXRGraphicsReady = ready; }
+   void XRMarkRenderThread() { sRenderThreadId = std::this_thread::get_id(); }
+   bool IsLayoutReady() const { return mInitialized && !mIsLoadingState; }
+   //takes the render lock (released by XREndFrame) and does the per-frame bookkeeping that Draw() would do. false if
+   //there's nothing to draw yet (the lock isn't held then)
+   bool XRBeginFrame();
+   void XREndFrame();
+   //visible top-level modules of the main canvas. needs the render lock (XRBeginFrame)
+   void GetXRModules(std::vector<BespokeXR::ModuleInfo>& out);
+   //draws one module (title bar, frame, ports) with its top-left corner (minus the margin) at the origin, at
+   //pixelScale. the caller has bound the FBO, set the viewport to ceil(size * pixelScale) pixels and called nvgBeginFrame(gNanoVG,
+   //width, height, pixelScale) with the size from GetXRModules; and ends the frame afterwards. cables aren't drawn
+   void DrawModuleIsolated(IDrawableModule* module, float pixelScale);
+   //every cable that has a target, in canvas coordinates. needs the render lock
+   void GetXRCables(std::vector<BespokeXR::CableInfo>& out);
+#endif
    bool IsAudioPaused() const { return mAudioPaused; }
    void SetAudioPaused(bool paused) { mAudioPaused = paused; }
 
@@ -488,6 +512,9 @@ private:
 
    IDrawableModule* mLastClickedModule{ nullptr };
    bool mInitialized{ false };
+#if BESPOKE_XR
+   std::atomic<bool> mXRGraphicsReady{ false };
+#endif
 
    ofRectangle mDrawRect;
 

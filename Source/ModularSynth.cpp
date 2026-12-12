@@ -358,7 +358,11 @@ void ModularSynth::Poll()
 
    if (!HasFatalError())
    {
-      if (!mInitialized && sFrameCount > 3) //let some frames render before blocking for a load
+      if (!mInitialized && sFrameCount > 3 //let some frames render before blocking for a load
+#if BESPOKE_XR
+          && mXRGraphicsReady //modules size themselves with the fonts, which load once the shell has a GL context
+#endif
+      )
       {
          mUserPrefsEditor->CreatePrefsFileIfNonexistent();
 
@@ -382,6 +386,12 @@ void ModularSynth::Poll()
    }
 
    mZoomer.Update();
+
+#if BESPOKE_XR
+   //there's no view to pan or zoom: the canvas is mapped onto the shell's wall as it is, so screen = canvas
+   gDrawScale = 1;
+   GetDrawOffset().set(0, 0);
+#endif
 
    if (!mIsLoadingState)
    {
@@ -975,6 +985,113 @@ void ModularSynth::Draw()
 
    ++mFrameCount;
 }
+
+#if BESPOKE_XR
+bool ModularSynth::XRBeginFrame()
+{
+   if (!mRenderLock.try_lock()) //a state load or something else on the message thread has it. the shell keeps its last frame
+      return false;
+   if (mIsLoadingState || !mInitialized)
+   {
+      mRenderLock.unlock();
+      return false;
+   }
+
+   sRenderThreadId = std::this_thread::get_id();
+   gDrawScale = 1;
+   mModuleContainer.SetDrawScale(1);
+   GetDrawOffset().set(0, 0);
+   //there's no screen to be inside of: everything counts as visible
+   mDrawRect.set(-1e6f, -1e6f, 2e6f, 2e6f);
+   return true;
+}
+
+void ModularSynth::XREndFrame()
+{
+   PostRender();
+
+   ++mFrameCount;
+   static int sFpsFrames = 0;
+   static int64_t sFpsStartMs = 0;
+   ++sFpsFrames;
+   int64_t now = juce::Time::currentTimeMillis();
+   if (now - sFpsStartMs >= 1000)
+   {
+      UpdateFrameRate(sFpsFrames * 1000.0f / float(now - sFpsStartMs));
+      sFpsFrames = 0;
+      sFpsStartMs = now;
+   }
+
+   mRenderLock.unlock();
+}
+
+void ModularSynth::GetXRModules(std::vector<BespokeXR::ModuleInfo>& out)
+{
+   out.clear();
+   for (IDrawableModule* module : mModuleContainer.GetModules())
+   {
+      //not part of the patch: editor panels that live in the main container, but only make sense on a screen
+      if (module == nullptr || module->IsDeleted() || !module->IsShowing() || module->GetParent() != nullptr ||
+          module == TheSaveDataPanel || module == mUserPrefsEditor || (mQuickSpawn != nullptr && module == mQuickSpawn->GetMainContainerFollower()))
+         continue;
+
+      float w, h;
+      module->GetDimensions(w, h);
+      if (w <= 0 || h <= 0)
+         continue;
+      float x, y;
+      module->GetPosition(x, y);
+      float titleBarHeight = module->HasTitleBar() ? IDrawableModule::TitleBarHeight() : 0;
+
+      BespokeXR::ModuleInfo info;
+      info.mModule = module;
+      info.mName = module->Name();
+      info.mRect.set(x - kXRPanelMargin, y - titleBarHeight - kXRPanelMargin, w + kXRPanelMargin * 2, h + titleBarHeight + kXRPanelMargin * 2);
+      out.push_back(info);
+   }
+}
+
+void ModularSynth::DrawModuleIsolated(IDrawableModule* module, float pixelScale)
+{
+   ignoreUnused(pixelScale); //the caller's nvgBeginFrame already carries it
+   if (module == nullptr || gNanoVG == nullptr)
+      return;
+
+   //what MainContentComponent::render() sets up each frame after nvgBeginFrame
+   nvgLineCap(gNanoVG, NVG_ROUND);
+   nvgLineJoin(gNanoVG, NVG_ROUND);
+   nvgTextLetterSpacing(gNanoVG, -.3f);
+
+   float x, y;
+   module->GetPosition(x, y);
+   float titleBarHeight = module->HasTitleBar() ? IDrawableModule::TitleBarHeight() : 0;
+
+   ofPushMatrix();
+   ofPushStyle();
+   ofTranslate(kXRPanelMargin - x, kXRPanelMargin + titleBarHeight - y);
+   module->Draw();
+   ofPopStyle();
+   ofPopMatrix();
+}
+
+void ModularSynth::GetXRCables(std::vector<BespokeXR::CableInfo>& out)
+{
+   out.clear();
+   for (PatchCable* cable : mPatchCables)
+   {
+      IDrawableModule* owner = cable->GetOwningModule();
+      if (owner == nullptr || owner->IsDeleted() || !owner->IsShowing() || cable->GetTarget() == nullptr)
+         continue;
+
+      BespokeXR::CableInfo info;
+      cable->GetXRCanvasEndpoints(info.mStart, info.mEnd);
+      info.mColor = cable->GetOwner()->GetColor();
+      info.mType = (int)cable->GetConnectionType();
+      info.mId = cable;
+      out.push_back(info);
+   }
+}
+#endif
 
 void ModularSynth::PostRender()
 {
