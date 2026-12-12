@@ -37,19 +37,23 @@ class IDrawableModule;
 namespace BespokeXR
 {
    //--- implemented by the shell (the sources in BESPOKE_EXTRA_SOURCE_DIR) ---
-   //called on the message thread once the engine is set up and the audio device is running. the shell starts its own
-   //threads here. the layout is loaded later, once the shell has called InitGraphics()
+   //called once on the message thread when the app starts. the shell starts its render thread here (and can ask for
+   //permissions). nothing is initialised yet: the shell creates its GL context, then calls InitGraphics()
    void ShellStart();
-   //called on the message thread when bespoke is shutting down. blocks until the shell's threads have stopped
+   //called on the message thread when bespoke is shutting down. blocks until the shell's threads have stopped (they
+   //call ShutdownGraphics() before they end)
    void ShellStop();
 
    //--- implemented by bespoke ---
-   //render thread, with the shell's GLES context current: creates the nanovg contexts, loads fonts, etc (the GL part of
-   //what the JUCE GL window does in initialise()). also marks the calling thread as the render thread. returns false
-   //if nanovg couldn't be created
+   //render thread, with the shell's GLES context current: creates the nanovg contexts, loads fonts, etc (the GL part
+   //of what the JUCE GL window does in initialise()), and marks the calling thread as the render thread. then it
+   //queues the engine's setup (ModularSynth::Setup, the audio device) on the message thread, in the order the window
+   //version has it: modules size themselves with the fonts. the layout loads after that. false if nanovg couldn't be created
    bool InitGraphics();
    //render thread, with the context still current: frees the nanovg contexts
    void ShutdownGraphics();
+   //the engine's setup (audio device included) is done. the layout loads a little later, see IsLayoutReady()
+   bool IsEngineReady();
    //the layout is loaded (patch modules exist), and no state load is in progress
    bool IsLayoutReady();
 

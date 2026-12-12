@@ -36,6 +36,7 @@ using namespace juce;
 #if BESPOKE_XR
 class MainContentComponent;
 static MainContentComponent* sXRMainComponent = nullptr;
+static std::atomic<bool> sXREngineReady{ false };
 #endif
 
 //==============================================================================
@@ -136,14 +137,13 @@ public:
 #endif
 
 #if BESPOKE_XR
+      //the shell starts its render thread, which creates the GL context and calls BespokeXR::InitGraphics(). the engine
+      //is initialised after that (like initialise() does), since modules size themselves with the fonts it loads
       sXRMainComponent = this;
       MessageManager::callAsync([safeThis = Component::SafePointer<MainContentComponent>(this)]
                                 {
-                                   if (safeThis != nullptr && !safeThis->mHasInitialized)
-                                   {
-                                      safeThis->mHasInitialized = true;
-                                      safeThis->InitialiseEngine();
-                                   }
+                                   if (safeThis != nullptr)
+                                      BespokeXR::ShellStart();
                                 });
 #endif
    }
@@ -548,7 +548,7 @@ public:
       startTimerHz(UserPrefs.target_framerate.Get());
 
 #if BESPOKE_XR
-      BespokeXR::ShellStart();
+      sXREngineReady = true;
 #endif
    }
 
@@ -1360,6 +1360,9 @@ private:
    std::atomic<float> mMouseScreenXAtTouch{ 0 };
    std::atomic<float> mMouseScreenYAtTouch{ 0 };
    bool mHasInitialized{ false }; //initialise() has run once, see there
+#if BESPOKE_XR
+   friend bool BespokeXR::InitGraphics();
+#endif
 #if BESPOKE_ANDROID
    int mAndroidDeviceBufferSize{ 0 }; //see ChooseAndroidDeviceBufferSize()
    double mDeviceSampleRate{ 0 }; //for mAudioPerformanceHint, set in audioDeviceAboutToStart()
@@ -1410,7 +1413,22 @@ namespace BespokeXR
          return false;
       TheSynth->XRMarkRenderThread();
       TheSynth->XRSetGraphicsReady(true);
+
+      //now the engine can be set up, on the message thread
+      MessageManager::callAsync([]
+                                {
+                                   if (sXRMainComponent != nullptr && !sXRMainComponent->mHasInitialized)
+                                   {
+                                      sXRMainComponent->mHasInitialized = true;
+                                      sXRMainComponent->InitialiseEngine();
+                                   }
+                                });
       return true;
+   }
+
+   bool IsEngineReady()
+   {
+      return sXREngineReady;
    }
 
    void ShutdownGraphics()
