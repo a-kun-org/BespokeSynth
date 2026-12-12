@@ -382,6 +382,10 @@ void ModularSynth::Poll()
       {
          LoadLayoutFromFile(ofToDataPath(UserPrefs.layout.Get()));
          mWantReloadInitialLayout = false;
+#if BESPOKE_XR
+         if (mXRReportNewPatch.exchange(false))
+            XRSetResult(true, "new patch");
+#endif
       }
    }
 
@@ -1308,6 +1312,73 @@ void ModularSynth::XRControlDestroyed(const IUIControl* control)
 {
    const IUIControl* expected = control;
    mXRValueDragControl.compare_exchange_strong(expected, nullptr);
+}
+
+void ModularSynth::XRSetResult(bool ok, const std::string& text)
+{
+   std::lock_guard<std::mutex> lock(mXRResultMutex);
+   ++mXRResult.mSerial;
+   mXRResult.mOk = ok;
+   mXRResult.mText = text;
+}
+
+BespokeXR::OperationResult ModularSynth::XRGetResult()
+{
+   std::lock_guard<std::mutex> lock(mXRResultMutex);
+   return mXRResult;
+}
+
+void ModularSynth::XRSpawnModule(const ModuleFactory::Spawnable& spawnable, float x, float y)
+{
+   std::lock_guard<std::recursive_mutex> lock(mRenderLock); //like a click on the title bar's menus: the draw doesn't run meanwhile
+   if (!mInitialized || mIsLoadingState)
+      return;
+   IDrawableModule* module = SpawnModuleOnTheFly(spawnable, x, y);
+   if (module == nullptr)
+      return;
+   //the point is where the module's middle goes (SpawnModuleOnTheFly puts its top left there)
+   float w, h;
+   module->GetDimensions(w, h);
+   float titleBarHeight = module->HasTitleBar() ? IDrawableModule::TitleBarHeight() : 0;
+   module->SetPosition(x - w * 0.5f, y - h * 0.5f + titleBarHeight * 0.5f);
+}
+
+void ModularSynth::XRSaveCurrent()
+{
+   std::lock_guard<std::recursive_mutex> lock(mRenderLock); //the queued save is picked up by the draw
+   if (!mInitialized || mIsLoadingState)
+   {
+      XRSetResult(false, "save failed: busy");
+      return;
+   }
+   if (mCurrentSaveStatePath.empty() || IsCurrentSaveStateATemplate())
+   {
+      //no file yet: a new one in the data folder (the file chooser of SaveStatePopup() isn't something to use in XR)
+      File(ofToDataPath("savestate")).createDirectory();
+      SaveState(ofToDataPath(ofGetTimestampString("savestate/xr_%Y-%m-%d_%H-%M-%S.bsk")), false);
+   }
+   else
+   {
+      SaveState(mCurrentSaveTarget.GetPath() == mCurrentSaveStatePath ? mCurrentSaveTarget : SaveTarget(mCurrentSaveStatePath), false);
+   }
+}
+
+void ModularSynth::XRLoadFile(const std::string& path)
+{
+   OpenSaveStateFile(path); //loaded by the next Poll(), which reports how it went
+}
+
+void ModularSynth::XRNewPatch()
+{
+   mXRReportNewPatch = true;
+   ReloadInitialLayout();
+}
+
+void ModularSynth::XRSetAudioPaused(bool paused)
+{
+   mAudioThreadMutex.Lock("XRSetAudioPaused()");
+   mAudioPaused = paused;
+   mAudioThreadMutex.Unlock();
 }
 #endif
 
@@ -3360,6 +3431,9 @@ void ModularSynth::LoadLayout(ofxJSONElement json)
 
    mZoomer.LoadFromSaveData(json["zoomlocations"]);
    ArrangeAudioSourceDependencies();
+#if BESPOKE_XR
+   ++mXRLayoutSerial; //the shell centres its wall on the new patch
+#endif
 }
 
 void ModularSynth::UpdateUserPrefsLayout()
@@ -3846,7 +3920,12 @@ void ModularSynth::CompleteQueuedSaveState()
    mAudioThreadMutex.Unlock();
 
    //the temp file stays in place if this fails, so the data can still be recovered
-   if (target.CommitFrom(juce::File(tmpFilePath)) && !autosave)
+   bool committed = target.CommitFrom(juce::File(tmpFilePath));
+#if BESPOKE_XR
+   if (!autosave)
+      XRSetResult(committed, committed ? "saved " + File(target.GetPath()).getFileName().toStdString() : "save failed");
+#endif
+   if (committed && !autosave)
    {
       mCurrentSaveStatePath = target.GetPath();
       mCurrentSaveTarget = target;
@@ -3914,6 +3993,9 @@ void ModularSynth::LoadState(const SaveTarget& target)
    if (stream == nullptr)
    {
       LogEvent("couldn't find file " + file, kLogEventType_Error);
+#if BESPOKE_XR
+      XRSetResult(false, "load failed: " + File(file).getFileName().toStdString());
+#endif
       return;
    }
 
@@ -3927,6 +4009,9 @@ void ModularSynth::LoadState(const SaveTarget& target)
    if (in.Eof())
    {
       LogEvent("File is empty: " + file, kLogEventType_Error);
+#if BESPOKE_XR
+      XRSetResult(false, "load failed: " + File(file).getFileName().toStdString());
+#endif
       return;
    }
 
@@ -3966,6 +4051,9 @@ void ModularSynth::LoadState(const SaveTarget& target)
       std::string filename = savePath.getFileName().toStdString();
       mMainComponent->getTopLevelComponent()->setName("bespoke synth - " + filename);
    }
+#if BESPOKE_XR
+   XRSetResult(layoutLoaded, layoutLoaded ? "loaded " + File(file).getFileNameWithoutExtension().toStdString() : "load failed: " + File(file).getFileName().toStdString());
+#endif
 
    mAudioThreadMutex.Lock("LoadState()");
    LockRender(true);

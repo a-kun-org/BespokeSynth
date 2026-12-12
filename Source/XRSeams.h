@@ -84,6 +84,58 @@ namespace BespokeXR
    //what is at a canvas point. takes the render lock without waiting: false if it isn't free (a state load or a draw
    //is in progress, ask again next frame)
    bool HitTest(float x, float y, HitInfo& out);
+
+   //--- the shell's fixed panels and menus (docs/DESIGN.md, phase 5). implemented by bespoke (XRInput.cpp) ---
+   //none of these block: what changes the engine is queued to the JUCE message thread (holding the render lock where
+   //bespoke's own mouse handling would), so any thread may call them
+
+   //module categories (bespoke's own: instruments, note effects, ...) that have something to spawn, in the order of its menus
+   struct CategoryInfo
+   {
+      int mId{ 0 }; //ModuleCategory
+      std::string mName;
+      int mCount{ 0 };
+   };
+   void GetModuleCategories(std::vector<CategoryInfo>& out);
+   struct SpawnableInfo
+   {
+      std::string mLabel; //the module type, or the effect's name
+      std::string mDecorator; //"[effectchain]" for the effects at the end of the audio category
+   };
+   //what the category offers, sorted like bespoke's menus
+   void GetCategoryModules(int categoryId, std::vector<SpawnableInfo>& out);
+   //creates the module (bespoke's SpawnModuleOnTheFly) centred on a canvas point. asynchronous: the module appears a moment later
+   void SpawnModule(int categoryId, const SpawnableInfo& module, float canvasX, float canvasY);
+
+   //the engine's audio pause (what shift+P does): the audio callback outputs silence and the transport stands still
+   bool IsAudioPaused();
+   void SetAudioPaused(bool paused);
+
+   //save: overwrites the current patch's file, or writes savestate/xr_<date>.bsk in the data folder if there is none
+   void SaveCurrent();
+   struct SaveFileInfo
+   {
+      std::string mName; //file name without the extension
+      std::string mPath;
+      long long mModifiedMs{ 0 };
+   };
+   //the .bsk files in the data folder's savestate folder, newest first
+   void ListSaveStates(std::vector<SaveFileInfo>& out);
+   //loads a state file (on the next message thread poll)
+   void LoadSaveState(const std::string& path);
+   //back to the initial layout, as the title bar's "new" does after its confirmation
+   void NewPatch();
+
+   //how the last save / load / new patch ended. mSerial counts them (0: nothing yet)
+   struct OperationResult
+   {
+      int mSerial{ 0 };
+      bool mOk{ true };
+      std::string mText;
+   };
+   OperationResult GetLastResult();
+   //counts layouts that were loaded (a state file, a new patch): when it changes, the shell centres the wall on the new patch
+   int GetLayoutSerial();
 }
 
 #endif

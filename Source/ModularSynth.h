@@ -17,6 +17,7 @@
 #include "LockFreeQueue.h"
 #include "SaveTarget.h"
 #include <thread>
+#include <mutex>
 #if BESPOKE_XR
 #include <atomic>
 #include "XRSeams.h"
@@ -169,6 +170,16 @@ public:
    void XRHandlePointerEvent(const BespokeXR::PointerEvent& event);
    //a UI control is being deleted: stops a value drag on it
    void XRControlDestroyed(const IUIControl* control);
+   //the shell's fixed panels and menus (XRSeams.h). the message thread
+   void XRSpawnModule(const ModuleFactory::Spawnable& spawnable, float x, float y);
+   void XRSaveCurrent();
+   void XRLoadFile(const std::string& path);
+   void XRNewPatch();
+   void XRSetAudioPaused(bool paused);
+   //any thread
+   void XRSetResult(bool ok, const std::string& text);
+   BespokeXR::OperationResult XRGetResult();
+   int XRGetLayoutSerial() const { return mXRLayoutSerial; }
 #endif
    bool IsAudioPaused() const { return mAudioPaused; }
    void SetAudioPaused(bool paused) { mAudioPaused = paused; }
@@ -523,6 +534,10 @@ private:
 #if BESPOKE_XR
    std::atomic<bool> mXRGraphicsReady{ false };
    std::atomic<const IUIControl*> mXRValueDragControl{ nullptr }; //the slider the shell is dragging the value of
+   std::atomic<int> mXRLayoutSerial{ 0 }; //counts LoadLayout() calls
+   std::atomic<bool> mXRReportNewPatch{ false };
+   std::mutex mXRResultMutex;
+   BespokeXR::OperationResult mXRResult;
 #endif
 
    ofRectangle mDrawRect;
