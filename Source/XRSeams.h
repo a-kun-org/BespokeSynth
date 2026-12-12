@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 #include "OpenFrameworksPort.h"
+#include "XRPointerTypes.h"
 
 class IDrawableModule;
 
@@ -62,6 +63,7 @@ namespace BespokeXR
       IDrawableModule* mModule{ nullptr }; //an identity for the frame cache. only dereference while holding the render lock
       std::string mName;
       ofRectangle mRect; //canvas rect of what DrawModuleIsolated draws, including the title bar and a margin around it
+      bool mIsModal{ false }; //a modal or popup (dropdown list, ...): the shell shows it in front of the other panels. they come first in the list
    };
 
    struct CableInfo
@@ -71,7 +73,17 @@ namespace BespokeXR
       ofColor mColor;
       int mType{ 0 }; //ConnectionType
       const void* mId{ nullptr }; //identity of the cable
+      bool mDragging{ false }; //held by the pointer: mEnd is the pointer (canvas coordinates), the cable has no target yet
    };
+
+   //--- pointer input. implemented by bespoke (XRInput.cpp) ---
+   //any thread, never blocks: queues the event, which is handled on the JUCE message thread, the thread that gets
+   //mouse events in the window build. Move/Down/Drag/Up end up in ModularSynth::MouseMoved/Pressed/Dragged/Released
+   //(button 1, the main mouse source), the Value* ones set a slider without any mouse event
+   void InjectPointer(const PointerEvent& event);
+   //what is at a canvas point. takes the render lock without waiting: false if it isn't free (a state load or a draw
+   //is in progress, ask again next frame)
+   bool HitTest(float x, float y, HitInfo& out);
 }
 
 #endif

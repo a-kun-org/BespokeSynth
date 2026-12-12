@@ -1049,6 +1049,42 @@ void ModularSynth::GetXRModules(std::vector<BespokeXR::ModuleInfo>& out)
       info.mRect.set(x - kXRPanelMargin, y - titleBarHeight - kXRPanelMargin, w + kXRPanelMargin * 2, h + titleBarHeight + kXRPanelMargin * 2);
       out.push_back(info);
    }
+
+   //modals and popups (dropdown lists, ...) are drawn by Draw() on their own, over everything. here they go first in the
+   //list (front-most first), the top of the stack in front of the others
+   int insertAt = 0;
+   for (int i = (int)mModalFocusItemStack.size() - 1; i >= 0; --i)
+   {
+      IDrawableModule* modal = mModalFocusItemStack[i];
+      if (modal == nullptr || modal->IsDeleted() || !modal->IsShowing())
+         continue;
+
+      float w, h;
+      modal->GetDimensions(w, h);
+      if (w <= 0 || h <= 0)
+         continue;
+      float x, y;
+      modal->GetPosition(x, y);
+      float titleBarHeight = modal->HasTitleBar() ? IDrawableModule::TitleBarHeight() : 0;
+
+      BespokeXR::ModuleInfo info;
+      info.mModule = modal;
+      info.mName = modal->Name();
+      info.mRect.set(x - kXRPanelMargin, y - titleBarHeight - kXRPanelMargin, w + kXRPanelMargin * 2, h + titleBarHeight + kXRPanelMargin * 2);
+      info.mIsModal = true;
+
+      //a modal that is also a module of the canvas (it is already in the list): move it to the front
+      for (size_t j = 0; j < out.size(); ++j)
+      {
+         if (out[j].mModule == modal)
+         {
+            out.erase(out.begin() + j);
+            break;
+         }
+      }
+      out.insert(out.begin() + insertAt, info);
+      ++insertAt;
+   }
 }
 
 void ModularSynth::DrawModuleIsolated(IDrawableModule* module, float pixelScale)
@@ -1080,16 +1116,198 @@ void ModularSynth::GetXRCables(std::vector<BespokeXR::CableInfo>& out)
    for (PatchCable* cable : mPatchCables)
    {
       IDrawableModule* owner = cable->GetOwningModule();
-      if (owner == nullptr || owner->IsDeleted() || !owner->IsShowing() || cable->GetTarget() == nullptr)
+      PatchCableSource* source = cable->GetOwner();
+      if (owner == nullptr || owner->IsDeleted() || !owner->IsShowing() || source == nullptr || !source->Enabled())
          continue;
+
+      //the cable held by the pointer has no target, but is drawn up to the pointer
+      bool dragging = cable->IsDragging();
+      if (cable->GetTarget() == nullptr && !dragging)
+         continue;
+
+      //modules inside a prefab have the cables positioned like Bespoke draws them (ModuleContainer::DrawPatchCables):
+      //while the prefab is minimized (or presents only part of itself) the inside isn't drawn, so the ends go to the
+      //prefab, and cables that stay inside it are hidden. everything else is already in canvas coordinates
+      //(IClickable::GetPosition adds up the parents)
+      bool parentMinimized = false;
+      for (ModuleContainer* container = owner->GetOwningContainer(); container != nullptr && container->GetOwner() != nullptr; container = container->GetOwner()->GetOwningContainer())
+      {
+         if (container->GetOwner()->Minimized())
+            parentMinimized = true;
+      }
+      if (parentMinimized || Prefab::IsHiddenByPresentation(owner))
+      {
+         IClickable* target = cable->GetTarget();
+         IDrawableModule* targetModule = dynamic_cast<IDrawableModule*>(target);
+         if (targetModule == nullptr && target != nullptr)
+            targetModule = dynamic_cast<IDrawableModule*>(target->GetParent());
+         if (!dragging && targetModule != nullptr && targetModule->GetOwningContainer() == owner->GetOwningContainer())
+            continue; //an internal cable of a minimized prefab
+         source->UpdatePosition(true);
+      }
+      if (cable->GetTarget() != nullptr)
+      {
+         IDrawableModule* targetModule = dynamic_cast<IDrawableModule*>(cable->GetTarget());
+         if (targetModule == nullptr)
+            targetModule = dynamic_cast<IDrawableModule*>(cable->GetTarget()->GetParent());
+         if (targetModule != nullptr && targetModule->GetOwningContainer() == owner->GetOwningContainer() && Prefab::IsHiddenByPresentation(targetModule))
+            continue;
+      }
 
       BespokeXR::CableInfo info;
       cable->GetXRCanvasEndpoints(info.mStart, info.mEnd);
-      info.mColor = cable->GetOwner()->GetColor();
+      info.mColor = source->GetColor();
       info.mType = (int)cable->GetConnectionType();
       info.mId = cable;
+      info.mDragging = dragging;
       out.push_back(info);
    }
+}
+
+bool ModularSynth::XRHitTest(float x, float y, BespokeXR::HitInfo& out)
+{
+   out = BespokeXR::HitInfo();
+   std::unique_lock<std::recursive_mutex> lock(mRenderLock, std::try_to_lock);
+   if (!lock.owns_lock() || mIsLoadingState || !mInitialized)
+      return false;
+
+   //an open popup takes any click: one outside of it closes it, which the shell has to let through
+   if (GetTopModalFocusItem() != nullptr)
+   {
+      out.mKind = BespokeXR::HitInfo::Kind::Modal;
+      return true;
+   }
+
+   auto isInPatch = [this](IDrawableModule* module)
+   {
+      if (module == nullptr || module->IsDeleted() || !module->IsShowing() ||
+          module == TheSaveDataPanel || module == mUserPrefsEditor || (mQuickSpawn != nullptr && module == mQuickSpawn->GetMainContainerFollower()))
+         return false;
+      for (ModuleContainer* container = module->GetOwningContainer(); container != nullptr && container->GetOwner() != nullptr; container = container->GetOwner()->GetOwningContainer())
+      {
+         if (container->GetOwner()->Minimized())
+            return false;
+      }
+      return true;
+   };
+
+   std::vector<IDrawableModule*> modules;
+   mModuleContainer.GetAllModules(modules);
+
+   //cable sources (the jacks): they sit just outside of their module
+   for (IDrawableModule* module : modules)
+   {
+      if (!isInPatch(module))
+         continue;
+      for (PatchCableSource* source : module->GetPatchCableSources())
+      {
+         if (source != nullptr && source->TestHover(x, y))
+         {
+            out.mKind = BespokeXR::HitInfo::Kind::Port;
+            return true;
+         }
+      }
+   }
+
+   //the plug ends of connected cables
+   for (PatchCable* cable : mPatchCables)
+   {
+      IDrawableModule* owner = cable->GetOwningModule();
+      if (cable->GetTarget() != nullptr && isInPatch(owner) && cable->GetOwner()->Enabled() && cable->IsNear(x, y))
+      {
+         out.mKind = BespokeXR::HitInfo::Kind::CableEnd;
+         return true;
+      }
+   }
+
+   IDrawableModule* module = mModuleContainer.GetModuleAt(x, y);
+   if (module == nullptr || !isInPatch(module))
+      return true; //None
+
+   out.mKind = BespokeXR::HitInfo::Kind::Module;
+   for (IUIControl* control : module->GetUIControls())
+   {
+      if (control == nullptr || !control->IsShowing() || !control->TestHover((int)x, (int)y))
+         continue;
+      if (dynamic_cast<FloatSlider*>(control) != nullptr || dynamic_cast<IntSlider*>(control) != nullptr)
+      {
+         ofRectangle rect = control->GetRect();
+         out.mKind = BespokeXR::HitInfo::Kind::Slider;
+         out.mControl = control;
+         out.mNormalizedValue = control->GetMidiValue();
+         out.mControlX = rect.x + rect.width * 0.5f;
+         out.mControlY = rect.y + rect.height * 0.5f;
+      }
+      break;
+   }
+   return true;
+}
+
+void ModularSynth::XRHandlePointerEvent(const BespokeXR::PointerEvent& event)
+{
+   using Type = BespokeXR::PointerEvent::Type;
+   std::lock_guard<std::recursive_mutex> lock(mRenderLock); //like a draw: the engine isn't touched from two threads
+   if (!mInitialized || mIsLoadingState)
+      return;
+
+   //the main mouse source: what MouseReleased() asks hasMovedSignificantlySincePressed() of. nothing feeds it here,
+   //so it always says "not moved", which only matters to what is done on a click
+   const juce::MouseInputSource& source = juce::Desktop::getInstance().getMainMouseSource();
+   int x = (int)std::lround(event.mX);
+   int y = (int)std::lround(event.mY);
+
+   switch (event.mType)
+   {
+      case Type::Move:
+         MouseMoved(x, y);
+         break;
+      case Type::Down:
+         MouseMoved(x, y);
+         MousePressed(x, y, 1, source);
+         break;
+      case Type::Drag:
+         MouseMoved(x, y); //MouseDragged reads the pointer position, as with a touch
+         MouseDragged(x, y, 1, source);
+         break;
+      case Type::Up:
+         MouseMoved(x, y);
+         MouseReleased(x, y, 1, source);
+         break;
+      case Type::ValueBegin:
+      {
+         //the shell got the pointer from XRHitTest(), which may be a while (and a state load, a deleted module...) ago:
+         //only go on with a control that is still there
+         const IUIControl* found = nullptr;
+         std::vector<IDrawableModule*> modules;
+         mModuleContainer.GetAllModules(modules);
+         for (IDrawableModule* module : modules)
+         {
+            for (IUIControl* control : module->GetUIControls())
+            {
+               if (control == event.mControl)
+                  found = control;
+            }
+         }
+         mXRValueDragControl = found;
+         break;
+      }
+      case Type::ValueSet:
+      {
+         IUIControl* control = const_cast<IUIControl*>(mXRValueDragControl.load());
+         if (control != nullptr && control == event.mControl)
+            control->SetFromMidiCC(ofClamp(event.mValue, 0, 1), NextBufferTime(false), SetValueMethod::Direct);
+         break;
+      }
+      case Type::ValueEnd:
+         mXRValueDragControl = nullptr;
+         break;
+   }
+}
+
+void ModularSynth::XRControlDestroyed(const IUIControl* control)
+{
+   const IUIControl* expected = control;
+   mXRValueDragControl.compare_exchange_strong(expected, nullptr);
 }
 #endif
 

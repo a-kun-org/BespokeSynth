@@ -412,12 +412,21 @@ void DropdownList::OnClicked(float x, float y, bool right)
    float screenY = (modalPos.y + GetModuleParent()->GetOwningContainer()->GetDrawOffset().y) * GetModuleParent()->GetOwningContainer()->GetDrawScale();
    float maxX = ofGetWidth() - 5;
    float maxY = ofGetHeight() - 5;
+   float screenWidth = ofGetWidth();
+#if BESPOKE_XR
+   //the canvas is the wall around the user, not a screen: there are no edges to keep the list inside of. it can go
+   //as far down as it fits into the view (~600 px, ~0.75 m) and is as wide as the view lets it be (~1100 px)
+   screenY = 0;
+   maxY = 600;
+   maxX = 1e7f;
+   screenWidth = 1100;
+#endif
 
    const int kMinPerColumn = 3;
    //nothing ever moves the popup up, so this row budget is the only thing keeping it on screen.
    //it reserves a strip under the last row: a blank row normally, the taller page bar once it pages.
    float availableHeight = (maxY - screenY) / GetModuleParent()->GetOwningContainer()->GetDrawScale();
-   int maxDisplayColumns = std::max(1, int((ofGetWidth() / GetModuleParent()->GetOwningContainer()->GetDrawScale()) / mMaxItemWidth));
+   int maxDisplayColumns = std::max(1, int((screenWidth / GetModuleParent()->GetOwningContainer()->GetDrawScale()) / mMaxItemWidth));
 
    mMaxPerColumn = std::max(kMinPerColumn, int((availableHeight - kItemSpacing) / kItemSpacing));
    mTotalColumns = 1 + ((int)mElements.size() - 1) / mMaxPerColumn;
@@ -443,7 +452,11 @@ void DropdownList::OnClicked(float x, float y, bool right)
    }
 
    ofVec2f modalDimensions(mMaxItemWidth * mDisplayColumns, kItemSpacing * std::min((int)mElements.size(), mMaxPerColumn) + (paged ? kPageBarSpacing : 0));
+#if BESPOKE_XR
+   //no left edge either (the canvas goes negative too): the list stays where it opened
+#else
    modalPos.x = std::max(FromScreenPosX(5.0f, GetModuleParent()), std::min(modalPos.x, FromScreenPosX(maxX - modalDimensions.x * GetModuleParent()->GetOwningContainer()->GetDrawScale(), GetModuleParent())));
+#endif
    mModalList.SetPosition(modalPos.x, modalPos.y);
    mModalList.SetDimensions(modalDimensions.x, modalDimensions.y);
 
