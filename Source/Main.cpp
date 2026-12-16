@@ -226,10 +226,27 @@ public:
       MainWindow(String name)
       : DocumentWindow(name,
                        Colours::lightgrey,
-                       DocumentWindow::allButtons)
+                       DocumentWindow::allButtons,
+#if BESPOKE_XR
+                       false //never a desktop window: see below
+#else
+                       true
+#endif
+                       )
       {
+#if BESPOKE_XR
+         //in Full Space the app draws with OpenXR only. a 2D desktop window (an Android window of its own, taking
+         //input) makes the system keep showing its home instead of focusing the session, so this window is only a
+         //container that owns the content component. it's never added to the desktop or shown. the engine (timers,
+         //audio, message thread) doesn't need a peer
+         setContentOwned(createMainContentComponent(), true);
+#else
          setUsingNativeTitleBar(true);
          setContentOwned(createMainContentComponent(), true);
+#endif
+#if BESPOKE_XR
+         //(no setVisible / MakeFullScreen)
+#else
 #if BESPOKE_MOBILE
          setFullScreen(true);
 #else
@@ -240,6 +257,7 @@ public:
          setVisible(true);
 #if BESPOKE_ANDROID
          AndroidSupport::MakeFullScreen(*this);
+#endif
 #endif
       }
 
