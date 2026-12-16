@@ -46,6 +46,7 @@ class INoteReceiver;
 class MidiDevice;
 class Sample;
 class PatchCable;
+class IUIControl;
 class MidiController;
 class QuickSpawnMenu;
 class TouchInterfacePanel;
@@ -161,6 +162,13 @@ public:
    void DrawModuleIsolated(IDrawableModule* module, float pixelScale);
    //every cable that has a target, in canvas coordinates. needs the render lock
    void GetXRCables(std::vector<BespokeXR::CableInfo>& out);
+   //what a pinch at a canvas point would grab (see XRPointerTypes.h). needs the render lock: takes it without waiting,
+   //false if it isn't free
+   bool XRHitTest(float x, float y, BespokeXR::HitInfo& out);
+   //the JUCE message thread: applies one pointer event (XRInput.cpp queues them there). takes the render lock
+   void XRHandlePointerEvent(const BespokeXR::PointerEvent& event);
+   //a UI control is being deleted: stops a value drag on it
+   void XRControlDestroyed(const IUIControl* control);
 #endif
    bool IsAudioPaused() const { return mAudioPaused; }
    void SetAudioPaused(bool paused) { mAudioPaused = paused; }
@@ -514,6 +522,7 @@ private:
    bool mInitialized{ false };
 #if BESPOKE_XR
    std::atomic<bool> mXRGraphicsReady{ false };
+   std::atomic<const IUIControl*> mXRValueDragControl{ nullptr }; //the slider the shell is dragging the value of
 #endif
 
    ofRectangle mDrawRect;

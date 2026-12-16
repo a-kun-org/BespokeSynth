@@ -45,6 +45,10 @@ IUIControl::~IUIControl()
       gHoveredUIControl = nullptr;
    if (gBindToUIControl == this)
       gBindToUIControl = nullptr;
+#if BESPOKE_XR
+   if (TheSynth != nullptr)
+      TheSynth->XRControlDestroyed(this);
+#endif
 }
 
 bool IUIControl::IsSnapshot()

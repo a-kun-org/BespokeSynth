@@ -472,18 +472,22 @@ void PatchCable::MouseReleased()
 
          if (target == nullptr)
          {
-            if ((CableDropBehavior)UserPrefs.cable_drop_behavior.GetIndex() == CableDropBehavior::ShowQuickspawn)
+            CableDropBehavior dropBehavior = (CableDropBehavior)UserPrefs.cable_drop_behavior.GetIndex();
+#if BESPOKE_XR
+            dropBehavior = CableDropBehavior::DisconnectCable; //the quickspawn menu has no panel in XR yet: letting go over nothing disconnects
+#endif
+            if (dropBehavior == CableDropBehavior::ShowQuickspawn)
             {
                if (GetConnectionType() == kConnectionType_Note || GetConnectionType() == kConnectionType_Audio || GetConnectionType() == kConnectionType_Pulse)
                   ShowQuickspawnForCable();
             }
 
-            if ((CableDropBehavior)UserPrefs.cable_drop_behavior.GetIndex() == CableDropBehavior::DoNothing)
+            if (dropBehavior == CableDropBehavior::DoNothing)
             {
                //do nothing
             }
 
-            if ((CableDropBehavior)UserPrefs.cable_drop_behavior.GetIndex() == CableDropBehavior::DisconnectCable)
+            if (dropBehavior == CableDropBehavior::DisconnectCable)
             {
                mOwner->RemovePatchCable(this, true);
                return;

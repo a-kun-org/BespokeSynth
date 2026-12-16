@@ -98,11 +98,12 @@ public:
 
 #if BESPOKE_XR
    //where the cable is drawn, in the owning module's container space (canvas space for top-level modules)
+   //(for a cable held by the pointer, the end is the pointer itself rather than the plug)
    void GetXRCanvasEndpoints(ofVec2f& start, ofVec2f& end)
    {
       PatchCablePos pos = GetPatchCablePos();
       start = pos.start;
-      end = pos.plug;
+      end = mDragging ? pos.end : pos.plug;
    }
 #endif
 
