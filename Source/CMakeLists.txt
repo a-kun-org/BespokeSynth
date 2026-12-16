@@ -1129,6 +1129,15 @@ else ()
     install(FILES ${CMAKE_SOURCE_DIR}/bespoke_icon.png DESTINATION share/icons/hicolor/512x512/apps)
 endif ()
 
+if (BESPOKE_XR)
+    target_compile_definitions(BespokeSynth PRIVATE BESPOKE_XR=1)
+    target_sources(BespokeSynth PRIVATE XRSeams.h)
+    if (BESPOKE_EXTRA_SOURCE_DIR)
+        # the shell's CMakeLists adds its sources and libraries to the BespokeSynth target (target_sources etc)
+        add_subdirectory(${BESPOKE_EXTRA_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/bespoke_extra)
+    endif ()
+endif ()
+
 target_link_libraries(BespokeSynth PRIVATE
     exprtk::exprtk
     bespoke::abletonmove

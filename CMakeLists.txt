@@ -17,6 +17,10 @@ else()
 endif()
 
 option(BESPOKE_NIGHTLY "Automated build from github" OFF)
+# XR build (windowless engine, no JUCE GL window): the XR shell lives outside this repo and is compiled into the
+# BespokeSynth target. see Source/XRSeams.h for the hooks it uses
+option(BESPOKE_XR "Build for XR: no window, the engine is rendered and driven by an external XR shell" OFF)
+set(BESPOKE_EXTRA_SOURCE_DIR "" CACHE PATH "Directory with a CMakeLists.txt that adds sources to the BespokeSynth target (the XR shell)")
 option(BESPOKE_PORTABLE "Create a self-contained build that ships all dependencies" OFF)
 set(BESPOKE_JUCE_LOCATION "${CMAKE_SOURCE_DIR}/libs/JUCE" CACHE STRING "Path to JUCE library source tree")
 set(BESPOKE_PYTHON_ROOT "" CACHE STRING "Python search path. Override as needed.")

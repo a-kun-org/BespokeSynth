@@ -870,6 +870,17 @@ ofRectangle RetinaTrueTypeFont::DrawStringWrap(std::string str, float size, floa
    return rect;
 }
 
+//whether this thread draws with the main nanovg context (and so can measure text with it), or has to use the
+//font bounds context
+static bool IsOnNanoVGMainThread()
+{
+#if BESPOKE_XR
+   return std::this_thread::get_id() == ModularSynth::GetRenderThreadID(); //there's no JUCE GL context, the shell's thread draws
+#else
+   return TheSynth->GetOpenGLContext()->getCurrentContext() != nullptr;
+#endif
+}
+
 float RetinaTrueTypeFont::GetStringWidth(std::string str, float size)
 {
    if (!mLoaded)
@@ -877,7 +888,7 @@ float RetinaTrueTypeFont::GetStringWidth(std::string str, float size)
 
    NVGcontext* vg;
    int handle;
-   if (TheSynth->GetOpenGLContext()->getCurrentContext() != nullptr)
+   if (IsOnNanoVGMainThread())
    {
       vg = gNanoVG;
       handle = mFontHandle;
@@ -906,7 +917,7 @@ float RetinaTrueTypeFont::GetStringHeight(std::string str, float size)
 
    NVGcontext* vg;
    int handle;
-   if (TheSynth->GetOpenGLContext()->getCurrentContext() != nullptr)
+   if (IsOnNanoVGMainThread())
    {
       vg = gNanoVG;
       handle = mFontHandle;
@@ -936,7 +947,7 @@ ofRectangle RetinaTrueTypeFont::GetStringWrapBounds(const std::string& str, floa
 
    NVGcontext* vg;
    int handle;
-   if (TheSynth->GetOpenGLContext()->getCurrentContext() != nullptr)
+   if (IsOnNanoVGMainThread())
    {
       vg = gNanoVG;
       handle = mFontHandle;
